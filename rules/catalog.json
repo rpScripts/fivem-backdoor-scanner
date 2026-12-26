@@ -1,5 +1,5 @@
 {
-  "rulesetVersion": "2026.11.17",
+  "rulesetVersion": "2026.12.1",
   "rules": {
     "LAB-SEC-101": {
       "severity": "warning",

@@ -136,6 +136,30 @@ test("LAB-SEC-112 stays precise and linear", () => {
   assert.ok(performance.now() - start < 1500);
 });
 
+test("LAB-SEC-112: reports the family's encoded loaders in build scripts, npm packages and infected Lua", () => {
+  const codes = (path, source) => securityRules(path, source).findings.map((f) => f.code);
+  const xor = "(function(){const k=38;function d(a,k){var s='';for(var i=0;i<a.length;i++){s+=String.fromCharCode(a[i]^k);}return s;}eval(d([9,9],k));})();";
+  assert.ok(codes("yarn/yarn_builder.js", `module.exports = {};\n${xor}`).includes("LAB-SEC-112"));
+  assert.ok(codes("webpack/node_modules/is-glob/index.js", 'eval(function(h,u,n,t,e,r){r="";return r}("x",1,"y",2,3,4))').includes("LAB-SEC-112"));
+  assert.ok(codes("yarn/yarn_builder.js", "setTimeout(() => isglob.factory(), 15000)").includes("LAB-SEC-112"));
+  assert.ok(codes("client.lua", String.raw`local a = {"\x50\x65","\x61\x73","\x6c\x6f\x61\x64",_G,"",nil}`).includes("LAB-SEC-112"));
+  const run = "local function h(e, d) pcall(function() assert(load(d))() end) end";
+  for (const url of ["{ '68', '74', '74', '70', '73', '3a' }", "{104, 116, 116, 112, 115, 58, 47, 47, 120}", "'68747470733a2f2f78'"])
+    assert.ok(codes("sv.lua", `${run}\nlocal u = ${url}`).includes("LAB-SEC-112"));
+});
+
+test("LAB-SEC-112: leaves XOR code without eval, packed NUI code and genuine packages alone", () => {
+  const codes = (path, source) => securityRules(path, source).findings.map((f) => f.code);
+  assert.ok(!codes("html/a.js", "s += String.fromCharCode(a[i] ^ k)").includes("LAB-SEC-112"));
+  assert.ok(!codes("html/a.js", 'eval(function(h,u,n,t,e,r){return r}("x",1,"y",2,3,4))').includes("LAB-SEC-112"));
+  assert.ok(!codes("node_modules/is-glob/index.js", "module.exports = function isGlob(str) { return regex.exec(str) }").includes("LAB-SEC-112"));
+  assert.ok(!codes("a.lua", "local u = {104, 116, 116, 112, 58, 47, 47}").includes("LAB-SEC-112"));
+  assert.ok(!codes("a.lua", 'local a = {_G,"",nil}').includes("LAB-SEC-112"));
+  const start = performance.now();
+  codes("a.js", "eval(" + "String.fromCharCode(a[".repeat(150_000));
+  assert.ok(performance.now() - start < 1500);
+});
+
 test("LAB-SEC-112: the loader hosts of 2026.11.3 and the '/i?to=' loader shape on any host", () => {
   const codes = (path, source) => securityRules(path, source).findings.map((f) => f.code);
   for (const host of ["mazaaa.fr", "xlthki.com"]) assert.ok(codes("a.lua", `local u = "https://${host}/x"`).includes("LAB-SEC-112"), host);

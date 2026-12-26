@@ -203,10 +203,28 @@ function shippedCredentials(path, source) {
 // iocs 2026.08.07): C2 hosts, operator handles and keys, txAdmin tampering markers. Exact strings only; left out as too
 // common: "ggWP" alone, decompressFromUTF16 (lz-string), the dropper file names (main.js, index.js, …).
 const BLUM_HOSTS =
-  "0xchitado.com 2312321321321213.com 2nit32.com 2ns3.net 5mscripts.net 9ns1.com bhlool.com blum-panel.com blum-panel.me bybonvieux.com cipher-panel.me ciphercheats.com dark-utilities.xyz fivemgtax.com fivems.lt flowleakz.org gfxpanel.org giithub.net iwantaticket.org jking.lt keyx.club kutingplays.com l00x.org mazaaa.fr monloox.com noanimeisgay.com ryenz.net spacedev.fr trezz.org useer.it.com warden-panel.me wsichkidolu.com xlthki.com z1lly.org";
+  "0xchitado.com 2312321321321213.com 2nit32.com 2ns3.net 5mscripts.net 9ns1.com bhlool.com blum-panel.com blum-panel.me bybonvieux.com cipher-panel.me ciphercheats.com dark-utilities.xyz fivemgtax.com fivems.lt flowleakz.org gfxpanel.org giithub.net iwantaticket.org jking.lt keyx.club kutingplays.com l00x.org mazaaa.fr monloox.com netcatalyze.org noanimeisgay.com ryenz.net spacedev.fr trezz.org useer.it.com warden-panel.me wsichkidolu.com xlthki.com z1lly.org";
 const BLUM = new RegExp(
   String.raw`(?<![\w-])(?:${BLUM_HOSTS.replaceAll(".", String.raw`\.`).replaceAll(" ", "|")})(?![\w-])|(?<![A-Za-z])[bB]ert[jJ][jJ]|miaus(?:s|as)|GlobalState\.ggWP|txadmin:js_create|\b(?:helpEmptyCode|onServerResourceFail|RESOURCE_EXCLUDE|isExcludedResource|JohnsUrUncle|installed_notices|VB8mdVjrzd|UARZT6|1470175544682217685|(?:anon|blum|city|dev|gang|mafia|null|panel|roleplay|zXeAH)JJ)\b`,
 );
+// The same family without readable strings, seen in the wild (2026-12-26): a decoder that XORs a number array and
+// evals the result, appended 13 times to FXServer's yarn_builder.js; and an npm package whose index.js is a packed infector
+// (`is-glob`, started by `isglob.factory()`) that writes `{"\\x50…",_G,"",nil}` loaders into other resources' Lua files.
+const JS_XOR = /String\.fromCharCode\(\s*[\w$]{1,40}\[[\w$]{1,40}\]\s*\^\s*[\w$]{1,40}\s*\)/;
+const JS_PACKED = /\beval\(function\(h,\s?u,\s?n,\s?t,\s?e,\s?r\)|\bisglob\.factory\(\)/;
+// "http" + "://" spelled as byte values ('68', '74', …; 104,116,…; 68747470…) next to a load call: xlthki.com in a poll script.
+const LUA_BYTES_URL = /["'](?:0x)?68["'],\s?["'](?:0x)?74["'],\s?["'](?:0x)?74["'],\s?["'](?:0x)?70["']|\b104,\s?116,\s?116,\s?112,\s?(?:115,\s?)?58,\s?47,\s?47\b|68747470(?:73)?3a2f2f/i;
+const LUA_LOAD = /\bload(?:string)?\s?\(/;
+const LUA_INFECTED = /\\x6[cC]\\x6[fF]\\x61\\x64["'],_G,(?:""|''),nil\}/;
+
+function hiddenLoader(path, source) {
+  if (/\.lua$/i.test(path)) return LUA_INFECTED.exec(source) ?? (LUA_LOAD.test(source) ? LUA_BYTES_URL.exec(source) : null);
+  if (!/\.[cm]?js$/i.test(path)) return null;
+  const xor = source.includes("eval(") ? JS_XOR.exec(source) : null;
+  // The packer alone is common in paid NUI code; an npm package or a server build script never ships packed.
+  return xor ?? (/(?:^|\/)(?:node_modules\/|(?:yarn|webpack)_[a-z]+\.js$)/.test(path) ? JS_PACKED.exec(source) : null);
+}
+
 // A manifest entry that the family smuggles in: a .js after a commented-out entry and a run of spaces, a .js dot file
 // (`html/.env.js`), or a .js under `node_modules/.…`. `./x.js`, `../x.js` and build folders like `.next/` are ordinary.
 // Both run per line on lines up to MANIFEST_LINE characters: on a whole file they are quadratic (review 2026-11-10).
@@ -221,6 +239,8 @@ function knownBackdoor(path, source) {
   const out = [];
   const ioc = /\.(?:lua|[cm]?js)$/i.test(path) ? BLUM.exec(source) : null;
   if (ioc) out.push(finding("LAB-SEC-112", `Contains '${ioc[0]}', an indicator of the Blum Panel backdoor family.`, at(ioc)));
+  const hidden = ioc ? null : hiddenLoader(path, source);
+  if (hidden) out.push(finding("LAB-SEC-112", "Contains an encoded loader of the Blum Panel backdoor family.", at(hidden)));
   if (MANIFEST.test(path)) {
     const line = source.split("\n").findIndex((l) => l.length <= MANIFEST_LINE && (MANIFEST_DECOY.test(l) || MANIFEST_DOT.test(uncommented(l))));
     if (line >= 0) out.push(finding("LAB-SEC-112", "The manifest loads a JavaScript file from a hidden place (a dot file, node_modules/.…, or after a commented-out entry).", { path, line: line + 1 }));
